@@ -1,7 +1,21 @@
 `include "timing_params.vh"
 
 // Top: scanline timing core (not a queue, not a renderer).
-module scan_core (
+//
+// Mid-frame clear pulse has two mutually exclusive listening edges:
+//   CLEAR_HOLD=0 / clear_hold_i=0  -> 净零重开 (rst_wipe): the clear pulse
+//                                      asserts the beam reset, so line/field
+//                                      scales return to the cold-start origin
+//                                      and the pre-pulse segment is sealed.
+//   CLEAR_HOLD=1 / clear_hold_i=1  -> 留位续扫 (rst_hold): the pulse is a
+//                                      marker only; counters keep the cell
+//                                      before the pulse and keep climbing, so
+//                                      the in-window set continues the old one.
+// The runtime port is safe when left unconnected (z compares as not-1), so all
+// legacy testbenches keep the wipe behaviour byte-for-byte.
+module scan_core #(
+    parameter [0:0] CLEAR_HOLD = 1'b0
+) (
     input  wire                 clk,
     input  wire                 rst_n,
     input  wire                 pol_h_low,
@@ -24,7 +38,8 @@ module scan_core (
     output wire [3:0]           h_back_o,
     output wire [3:0]           h_front_o,
     output wire [3:0]           v_back_o,
-    output wire [3:0]           v_front_o
+    output wire [3:0]           v_front_o,
+    input  wire                 clear_hold_i
 );
     wire [`X_W:0] h_count;
     wire [`Y_W:0] v_count;
@@ -34,8 +49,14 @@ module scan_core (
     wire          hsync_n_unused;
     wire          vsync_n_unused;
 
-    // Mid-fire can request a soft wipe of beam counters via rst_n AND.
-    assign core_rst_n = rst_n & ~mid_fire;
+    // Selected listening edge: compile-time parameter OR runtime level.
+    // An unconnected input reads z; the case-equality treats z/x as wipe.
+    wire hold_mode = CLEAR_HOLD || (clear_hold_i === 1'b1);
+
+    // Mid-fire can request a soft wipe of beam counters via rst_n AND, but
+    // only on the 净零重开 edge. On 留位续扫 the pulse never touches counters.
+    wire mid_wipe = mid_fire && !hold_mode;
+    assign core_rst_n = rst_n & ~mid_wipe;
 
     h_beam u_h (
         .clk     (clk),

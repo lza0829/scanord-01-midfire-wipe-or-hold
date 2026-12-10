@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import List
 
-from harness import batch_profiles, dual_slot, synth_parse, timing_table, wave_parse
+from harness import batch_profiles, dual_slot, edge, synth_parse, timing_table, wave_parse
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "data" / "runs"
@@ -68,12 +68,15 @@ def run_simulation() -> dict:
 def vline_view() -> dict:
     rows = timing_table.truth_rows_vline()
     mid_ok = "MID_PASS" in (RUNS / "mid.log").read_text(encoding="utf-8", errors="replace") if (RUNS / "mid.log").exists() else False
+    chosen = edge.resolve_edge()
     return {
         "title": "场距刻度",
         "summary": "场向参数与中途清场激励对照",
         "lines": [
             "场同步、场肩与有效纵窗决定帧高。",
             f"中途清场激励：{wave_parse.mid_banner()}",
+            f"清场听边＝{edge.EDGE_CN[chosen]}（{chosen}），脉冲后场距刻度与该行距页同边：",
+            *edge.endpoint_lines(chosen, only=("midrst_early", "midrst_late", "frame_end_stamp")),
         ],
         "table": {"headers": ["项", "拍数"], "rows": rows},
         "ok": bool(rows) and mid_ok,
@@ -121,12 +124,15 @@ def run_porch() -> dict:
 def window_view() -> dict:
     rows = timing_table.truth_rows_hline()
     xy = wave_parse.xy_banner()
+    chosen = edge.resolve_edge()
     return {
         "title": "有效窗格",
         "summary": "有效窗由行肩与场肩夹出",
         "lines": [
             f"坐标激励：{xy}",
             "窗外坐标必须归零，窗内横纵从零起算。",
+            f"清场听边＝{edge.EDGE_CN[chosen]}（{chosen}）：有效窗格的清场段集合与坐标校尺同边：",
+            *edge.endpoint_lines(chosen, only=("compact_base", "midrst_early", "midrst_late", "frame_end_stamp")),
         ],
         "table": {"headers": ["行向项", "拍数"], "rows": rows},
         "ok": xy == "XY_PASS",
@@ -135,16 +141,25 @@ def window_view() -> dict:
 
 def coords_view() -> dict:
     rows = wave_parse.scenario_rows()
-    ok = all(r[2] == "过" for r in rows)
+    base_ok = all(r[2] == "过" for r in rows)
+    chosen = edge.resolve_edge()
+    edge_rows = edge.coord_rows(chosen)
+    edge_ok = edge.current_consistent(chosen)
+    padded = [r + [""] * (4 - len(r)) for r in rows]
     return {
         "title": "坐标校尺",
-        "summary": "多套激励对拍" if ok else "仍有激励未过",
+        "summary": "多套激励对拍；清场窗内集合与所选听边严格同边",
         "lines": [
             "校尺覆盖主激励、坐标、中途清场、肩宽装载。",
             f"最近坐标标记：{wave_parse.xy_banner()}",
+            f"当前听边：{edge.EDGE_CN[chosen]}（{chosen}）。翻边后场中/更早场位的行场窗集合整份对调。",
+            "听边结论同时供有效窗格与通关总页引用，不得另给一套。",
         ],
-        "table": {"headers": ["序号", "用例", "状态"], "rows": rows},
-        "ok": ok,
+        "table": {
+            "headers": ["序号", "用例", "状态", "听边·窗内集合"],
+            "rows": padded + edge_rows,
+        },
+        "ok": base_ok and edge_ok,
     }
 
 
@@ -191,8 +206,9 @@ def guide_view() -> dict:
         "lines": [
             "本仓是扫描线时序发生器，不是同步队列，也不是温度格网。",
             "页面只展示摘要、条目和表格，不展示原始结构包。",
-            "合取要求：波形、中途、肩宽、坐标、综合、双册、邻签禁串、并跑同时过。",
-            "不要做成游戏渲染器或 Canvas 画布。",
+            "合取要求：波形、中途清场、肩宽、坐标、综合、双册、邻签禁串、并跑、清场听边同时过。",
+            "清场听边两选一：净零重开(rst_wipe)脉冲后只回开场原点+原点空窗；留位续扫(rst_hold)停在脉冲前一格并接旧窗。",
+            "翻边后行距/场距刻度、有效窗格、坐标校尺与通关总页必须同边，场中与更早场位两笔整份对调。",
         ],
         "table": {
             "headers": ["只做一半", "后果"],
@@ -200,6 +216,7 @@ def guide_view() -> dict:
                 ["只仿真", "可能漏掉锁存器"],
                 ["只综合", "可能漏掉坐标对拍"],
                 ["不看双册/邻签", "听甲听乙与禁串无法核"],
+                ["听边不同页", "坐标校尺与通关总页会同时判负"],
             ],
         },
         "ok": True,
@@ -225,6 +242,29 @@ def run_neighbor() -> dict:
     }
 
 
+def run_edge() -> dict:
+    """清场听边合取闸：Python 两边台账判定 + RTL 矩阵对拍 + 邻路隔离。"""
+    ok, log = _run("run_edge.sh")
+    marker = ""
+    edge_log = RUNS / "edge.log"
+    if edge_log.exists():
+        marker = edge_log.read_text(encoding="utf-8", errors="replace")
+    script_ok = ok and ("EDGE_SUITE_PASS" in log or "EDGE_SUITE_PASS" in marker)
+    view = edge.edge_view()
+    lines = [ln for ln in log.splitlines() if ln.strip()][-14:]
+    return {
+        "title": "清场听边",
+        "summary": (
+            f"听边＝{edge.EDGE_CN[edge.resolve_edge()]}（{edge.resolve_edge()}）；"
+            "净零/留位两边互斥对调、四笔落点同边、邻路不串"
+        ) if script_ok and view["ok"] else "清场听边闸未通过（台账互斥/翻边对调/RTL 对拍）",
+        "lines": lines or view.get("lines", []),
+        "table": view["table"],
+        "report": view.get("report"),
+        "ok": bool(script_ok and view["ok"]),
+    }
+
+
 def run_suite() -> dict:
     sim = run_simulation()
     mid = run_mid()
@@ -233,6 +273,7 @@ def run_suite() -> dict:
     dual = dual_slot.dual_view()
     neighbor = run_neighbor()
     batch = batch_profiles.batch_view()
+    edge_gate = run_edge()
     coords = coords_view()
     parts: List[str] = [
         f"行距/坐标：{'过' if sim['ok'] else '否'}",
@@ -243,6 +284,7 @@ def run_suite() -> dict:
         f"邻签禁串：{'过' if neighbor['ok'] else '否'}",
         f"并跑时序：{'过' if batch['ok'] else '否'}",
         f"坐标校尺：{'过' if coords['ok'] else '否'}",
+        f"清场听边：{'过' if edge_gate['ok'] else '否'}",
     ]
     ok = all(
         [
@@ -254,6 +296,7 @@ def run_suite() -> dict:
             neighbor["ok"],
             batch["ok"],
             coords["ok"],
+            edge_gate["ok"],
         ]
     )
     report = "通关总页\n" + "\n".join(parts) + ("\n总评：通过" if ok else "\n总评：未通过")
@@ -266,6 +309,11 @@ def run_suite() -> dict:
         "table": {
             "headers": ["门禁", "结果"],
             "rows": [[a.split("：")[0], a.split("：")[1]] for a in parts],
+        },
+        "edge": {
+            "selected": edge.resolve_edge(),
+            "selected_cn": edge.EDGE_CN[edge.resolve_edge()],
+            "view_ok": edge_gate["ok"],
         },
         "ok": ok,
     }

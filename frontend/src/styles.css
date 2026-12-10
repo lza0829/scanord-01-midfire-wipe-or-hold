@@ -220,3 +220,64 @@ button:disabled {
     border-top: 1px solid var(--line);
   }
 }
+
+/* 清场听边开关（净零重开 / 留位续扫） */
+.mast-edge {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+  margin-top: 0.9rem;
+  padding-top: 0.9rem;
+  border-top: 1px dashed var(--line);
+}
+
+.edge-label {
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  color: var(--ink);
+  letter-spacing: 0.08em;
+}
+
+.edge-switch {
+  display: inline-flex;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.edge-switch button {
+  border: 0;
+  border-radius: 0;
+  background: var(--panel);
+  color: var(--accent);
+  padding: 0.42rem 0.9rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.edge-switch button + button {
+  border-left: 1px solid var(--accent);
+}
+
+.edge-switch button.on {
+  background: var(--accent);
+  color: #f7fffe;
+}
+
+.edge-switch button:disabled {
+  cursor: wait;
+}
+
+.edge-hint {
+  color: #4a5560;
+  font-size: 0.86rem;
+  max-width: 46rem;
+}
+
+@media (max-width: 900px) {
+  .edge-hint {
+    flex-basis: 100%;
+  }
+}

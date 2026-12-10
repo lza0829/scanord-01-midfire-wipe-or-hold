@@ -1,0 +1,3 @@
+# 当前生效的清场听边（可被 SCANORD_EDGE 环境变量或 data/runs/edge_state.json 覆盖）
+# 取值：wipe = 净零重开（对应 policies/rst_wipe）；hold = 留位续扫（对应 policies/rst_hold）
+edge=wipe
